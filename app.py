@@ -377,8 +377,10 @@ def register_chinese_font():
 def generate_pdf_report(df, backtest_results=None):
     try:
         # 注册中文字体
-        chinese_font = register_chinese_font()
-        
+
+        # chinese_font = register_chinese_font()
+        pdfmetrics.registerFont(TTFont('ChineseFont', 'fonts/STHeiti Light.ttc'))
+        chinese_font = 'ChineseFont'
         # 创建内存中的PDF文档
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(buffer, pagesize=A4, 
@@ -553,11 +555,11 @@ def generate_pdf_report(df, backtest_results=None):
         
         <b>评分体系：</b>
         1. 巴菲特质量评分（权重60%）
-           - 杜邦分解：销售净利率 + 总资产周转率（30%）
+           - 杜邦分解：销售净利率（20%） + 总资产周转率（20%） + 权益乘数：负债水平（10%）
            - 毛利率：衡量护城河（15%）
            - 现金流验证：自由现金流 + 净现比（20%）
            - PE估值：与ROE联动（15%）
-           - 权益乘数：负债水平（20%）
+        
         
         2. 林奇成长评分（权重40%）
            - PEG价值核心：估值与成长匹配（50分）
