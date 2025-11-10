@@ -52,213 +52,226 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # 您的打分函数保持不变
+import pandas as pd
+import numpy as np
+
 def buffett_score(row):
+    """
+    巴菲特质量评分函数 - 向量化版本
+    使用NumPy向量化运算替代逐行判断
+    """
     try:
-        # 提取指标（确保数据存在，缺失则视为0分）
-        net_margin = row.get('销售净利率', 0)          # 销售净利率（%）
-        asset_turnover = row.get('总资产周转率', 0)/3 * 4   # 总资产周转率（次/年）
-        gross_margin = row.get('销售毛利率', 0)        # 毛利率（%）
-        fcf = row.get('历史自由现金流', 0) /3 * 4     # 自由现金流状态
-        net_cash_ratio = row.get('每股经营活动现金流量净额', 0) / row.get('基本每股收益')  # 经营现金流/净利润
-        pe_ttm = row.get('PE(TTM)', 0)                # 滚动市盈率
-        roe = row.get('加权平均净资产收益率', 0) /3 * 4       # ROE（用于PE联动）
-        equity_multiplier = row.get('权益乘数', 0)     # 权益乘数（资产/权益）
+        # 提取指标并处理缺失值
+        data = {
+            'net_margin': row.get('销售净利率', 0),
+            'asset_turnover': row.get('总资产周转率', 0) / 3 * 4,
+            'gross_margin': row.get('销售毛利率', 0),
+            'fcf': row.get('历史自由现金流', 0) / 3 * 4,
+            'pe_ttm': row.get('PE(TTM)', 0),
+            'roe': row.get('加权平均净资产收益率', 0) / 3 * 4,
+            'equity_multiplier': row.get('权益乘数', 0)
+        }
         
-        # 1. 杜邦分解评分（销售净利率20% + 总资产周转率20% + 10%）
-        # 1.1 销售净利率
-        if net_margin >= 20:
-            margin_score = 100
-        elif net_margin >= 15:
-            margin_score = 90
-        elif net_margin >= 10:
-            margin_score = 70
-        elif net_margin >= 5:
-            margin_score = 40
-        else:
-            margin_score = 0  # 一票否决级指标
+        # 处理净现比计算（避免除零）
+        eps = row.get('基本每股收益', 1)
+        cash_flow = row.get('每股经营活动现金流量净额', 0)
+        data['net_cash_ratio'] = cash_flow / eps if eps != 0 else 0
         
-        # 1.2 总资产周转率
-        if asset_turnover >= 1.5:
-            turnover_score = 100
-        elif asset_turnover >= 1.0:
-            turnover_score = 80
-        elif asset_turnover >= 0.5:
-            turnover_score = 60
-        else:
-            turnover_score = 0
+        # 转换为numpy数组以便向量化操作
+        net_margin = np.array(data['net_margin'])
+        asset_turnover = np.array(data['asset_turnover'])
+        gross_margin = np.array(data['gross_margin'])
+        fcf = np.array(data['fcf'])
+        net_cash_ratio = np.array(data['net_cash_ratio'])
+        pe_ttm = np.array(data['pe_ttm'])
+        roe = np.array(data['roe'])
+        equity_multiplier = np.array(data['equity_multiplier'])
         
-        # 1.3 权益乘数（负债水平）评分（10%）
-        if equity_multiplier < 1.5:
-            multiplier_score = 100
-        elif equity_multiplier < 2.0:
-            multiplier_score = 90
-        elif equity_multiplier < 3.0:
-            multiplier_score = 60
-        elif equity_multiplier < 4.0:
-            multiplier_score = 30
-        else:
-            multiplier_score = 0  # 高负债风险，一票否决级
+        # 1. 杜邦分解评分 - 使用np.select进行向量化条件判断
+        # 1.1 销售净利率评分
+        margin_conditions = [
+            net_margin >= 20,
+            net_margin >= 15,
+            net_margin >= 10,
+            net_margin >= 5,
+            net_margin < 5
+        ]
+        margin_choices = [100, 90, 70, 40, 0]
+        margin_score = np.select(margin_conditions, margin_choices, default=0)
+        
+        # 1.2 总资产周转率评分
+        turnover_conditions = [
+            asset_turnover >= 1.5,
+            asset_turnover >= 1.0,
+            asset_turnover >= 0.5,
+            asset_turnover < 0.5
+        ]
+        turnover_choices = [100, 80, 60, 0]
+        turnover_score = np.select(turnover_conditions, turnover_choices, default=0)
+        
+        # 1.3 权益乘数评分
+        multiplier_conditions = [
+            equity_multiplier < 1.5,
+            equity_multiplier < 2.0,
+            equity_multiplier < 3.0,
+            equity_multiplier < 4.0,
+            equity_multiplier >= 4.0
+        ]
+        multiplier_choices = [100, 90, 60, 30, 0]
+        multiplier_score = np.select(multiplier_conditions, multiplier_choices, default=0)
         
         dupont_score = (margin_score * 0.2) + (turnover_score * 0.2) + (multiplier_score * 0.10)
         
-        # 2. 毛利率评分（15%）
-        if gross_margin >= 50:
-            gross_score = 100
-        elif gross_margin >= 40:
-            gross_score = 90
-        elif gross_margin >= 30:
-            gross_score = 70
-        elif gross_margin >= 20:
-            gross_score = 40
-        else:
-            gross_score = 0  # 无护城河，一票否决级
+        # 2. 毛利率评分
+        gross_conditions = [
+            gross_margin >= 50,
+            gross_margin >= 40,
+            gross_margin >= 30,
+            gross_margin >= 20,
+            gross_margin < 20
+        ]
+        gross_choices = [100, 90, 70, 40, 0]
+        gross_score = np.select(gross_conditions, gross_choices, default=0) * 0.15
         
-        gross_score *= 0.15
+        # 3. 现金流验证评分
+        # 3.1 净现比评分
+        cash_ratio_conditions = [
+            net_cash_ratio >= 1.2,
+            net_cash_ratio >= 1.0,
+            net_cash_ratio >= 0.8,
+            net_cash_ratio < 0.8
+        ]
+        cash_ratio_choices = [100, 80, 40, 0]
+        cash_ratio_score = np.select(cash_ratio_conditions, cash_ratio_choices, default=0)
         
-        # 3. 现金流验证评分（自由现金流10% + 净现比10%）
-        # 3.2 净现比
-        if net_cash_ratio >= 1.2:
-            cash_ratio_score = 100
-        elif net_cash_ratio >= 1.0:
-            cash_ratio_score = 80
-        elif net_cash_ratio >= 0.8:
-            cash_ratio_score = 40
-        else:
-            cash_ratio_score = 0  # 盈利存疑，一票否决级
+        # 3.2 自由现金流评分
+        fcf_conditions = [
+            (fcf > 0) & (net_cash_ratio >= 1.0),
+            (fcf > 0) & (net_cash_ratio < 1.0),
+            fcf <= 0
+        ]
+        fcf_choices = [100, 60, 0]
+        fcf_score = np.select(fcf_conditions, fcf_choices, default=0)
         
-        # 1. 自由现金流评分（10%）
-        if fcf > 0:
-            if net_cash_ratio >= 1.0:
-                fcf_score = 100  # 现金流优质
-            else:
-                fcf_score = 60   # 现金流一般
-        else:
-            fcf_score = 0       # 现金流为负（一票否决）
-
         cash_score = (fcf_score * 0.10) + (cash_ratio_score * 0.10)
         
-        # 4. PE(TTM)评分（15%，与ROE联动）
-        if pe_ttm <= 0:
-            pe_score = 0  # 亏损企业
-        elif pe_ttm < 10 and roe > 15:
-            pe_score = 100
-        elif 10 <= pe_ttm < 15 and roe > 15:
-            pe_score = 90
-        elif 15 <= pe_ttm < 20 and roe > 20:
-            pe_score = 60
-        elif 20 <= pe_ttm < 25 and roe > 25:
-            pe_score = 30
-        else:
-            pe_score = 0  # 估值过高或ROE不匹配
-        
-        pe_score *= 0.15
-        
-        
-        
-        
+        # 4. PE(TTM)评分（与ROE联动）
+        pe_conditions = [
+            (pe_ttm > 0) & (pe_ttm < 10) & (roe > 15),
+            (pe_ttm >= 10) & (pe_ttm < 15) & (roe > 15),
+            (pe_ttm >= 15) & (pe_ttm < 20) & (roe > 20),
+            (pe_ttm >= 20) & (pe_ttm < 25) & (roe > 25),
+            (pe_ttm <= 0) | ((pe_ttm >= 25) & (roe <= 25))
+        ]
+        pe_choices = [100, 90, 60, 30, 0]
+        pe_score = np.select(pe_conditions, pe_choices, default=0) * 0.15
         
         # 综合得分（若任何核心指标为0，总分直接为0）
-        core_scores = [margin_score, gross_score, cash_ratio_score, pe_score, multiplier_score]
-        if any(score == 0 for score in core_scores):
-            return 0
+        core_indicators = np.column_stack([margin_score, gross_score/0.15, cash_ratio_score, pe_score/0.15, multiplier_score])
+        invalid_mask = np.any(core_indicators == 0, axis=1)
         
-        total_score = dupont_score + gross_score + cash_score + pe_score + multiplier_score
-        return round(total_score, 1)
+        total_score = dupont_score + gross_score + cash_score + pe_score
+        total_score = np.where(invalid_mask, 0, total_score)
+        
+        return round(float(total_score), 1) if total_score.size == 1 else np.round(total_score, 1)
     
     except Exception as e:
         return 0
 
 def lynch_score(row):
+    """
+    林奇成长评分函数 - 向量化版本
+    """
     try:
-        score = 0  # 基础分
+        # 提取指标
+        peg = np.array(row.get('PEG值', float('inf')))
+        growth = np.array(row.get('净利润同比增长率', 0))
+        debt_ratio = np.array(row.get('资产负债率', 100))
+        market_cap = np.array(row.get('总市值', 0))
         
-        # 1. PEG价值核心（50分，林奇最重视的指标）
-        peg = row.get('PEG值', float('inf'))  # 默认为极高值（不合理）
-        if peg <= 0:
-            # PEG≤0通常因负增长或负PE，不符合成长股逻辑，直接扣至低分
-            score -= 50  
-        elif 0 < peg < 0.5:
-            # 严重低估：PE远低于增长率（林奇眼中的"超级机会"）
-            score += 50  
-        elif peg < 0.7:
-            # 显著低估：PE低于增长率，安全边际高
-            score += 45  
-        elif peg < 1.0:
-            # 合理估值：PE与增长率匹配（林奇认为的"买入阈值"）
-            score += 35  
-        elif peg < 1.2:
-            # 轻微高估：PE略高于增长率（需结合其他指标）
-            score += 20  
-        elif peg < 1.5:
-            # 明显高估：PE显著高于增长率（可能不可持续）
-            score += 5  
-        else:
-            # 严重高估：PE远高于增长率，成长泡沫
-            score -= 30  
+        # 初始化得分
+        score = np.zeros_like(peg, dtype=float)
         
-        # 2. 成长稳定性（30分，林奇强调"可持续增长"）
-        growth = row.get('净利润同比增长率', 0)  # 净利润同比增速（%）
-        if 10 <= growth <= 25:
-            # 最佳增速：林奇认为10%-25%最可持续（不易引发竞争和监管）
-            score += 30  
-        elif 5 <= growth < 10 or 25 < growth <= 35:
-            # 良好增速：略低或略高，但仍具可持续性
-            score += 20  
-        elif 0 < growth < 5 or 35 < growth <= 50:
-            # 边缘增速：低速增长或高速但风险高（可能不可持续）
-            score += 10  
-        elif growth <= 0:
-            # 负增长：不符合成长股定义，直接扣分
-            score -= 20  
-        else:  # growth > 50
-            # 极端高增长：林奇认为>50%易回调，不可持续
-            score -= 10  
+        # 1. PEG价值核心（50分）
+        peg_conditions = [
+            peg <= 0,
+            (peg > 0) & (peg < 0.5),
+            (peg >= 0.5) & (peg < 0.7),
+            (peg >= 0.7) & (peg < 1.0),
+            (peg >= 1.0) & (peg < 1.2),
+            (peg >= 1.2) & (peg < 1.5),
+            peg >= 1.5
+        ]
+        peg_choices = [-50, 50, 45, 35, 20, 5, -30]
         
-        # 3. 财务健康度（15分，负债需支撑而非拖累成长）
-        debt_ratio = row.get('资产负债率', 100)  # 资产负债率（%）
-        if debt_ratio < 20:
-            # 低负债：财务安全，成长无后顾之忧
-            score += 15  
-        elif debt_ratio < 35:
-            # 合理负债：适度杠杆助力成长（林奇可接受）
-            score += 12  
-        elif debt_ratio < 50:
-            # 中等负债：需关注偿债压力对成长的影响
-            score += 8  
-        elif debt_ratio < 65:
-            # 高负债：可能制约成长（利息侵蚀利润）
-            score += 3  
-        else:
-            # 极高负债：成长易被债务危机打断（林奇回避）
-            score -= 10  
+        for condition, points in zip(peg_conditions, peg_choices):
+            score = np.where(condition, score + points, score)
         
-        # 4. 公司规模加分（5分，林奇偏好中小型成长股）
-        market_cap = row.get('总市值', 0)  # 总市值（元）
-        if 5e9 <= market_cap <= 100e9:  # 50亿-1000亿（A股中小型公司区间）
-            # 此区间公司兼具成长空间和稳定性（林奇"沙漠之花"集中地）
-            score += 5  
-        # 超大型公司（>1000亿）或微型公司（<50亿）不加分（前者增长慢，后者风险高）
+        # 2. 成长稳定性（30分）
+        growth_conditions = [
+            (growth >= 10) & (growth <= 25),
+            ((growth >= 5) & (growth < 10)) | ((growth > 25) & (growth <= 35)),
+            ((growth > 0) & (growth < 5)) | ((growth > 35) & (growth <= 50)),
+            growth <= 0,
+            growth > 50
+        ]
+        growth_choices = [30, 20, 10, -20, -10]
         
-        # 分数约束：林奇评分范围锁定0-100分（低于0按0算，高于100按100算）
-        return max(0, min(score, 100))
+        for condition, points in zip(growth_conditions, growth_choices):
+            score = np.where(condition, score + points, score)
+        
+        # 3. 财务健康度（15分）
+        debt_conditions = [
+            debt_ratio < 20,
+            (debt_ratio >= 20) & (debt_ratio < 35),
+            (debt_ratio >= 35) & (debt_ratio < 50),
+            (debt_ratio >= 50) & (debt_ratio < 65),
+            debt_ratio >= 65
+        ]
+        debt_choices = [15, 12, 8, 3, -10]
+        
+        for condition, points in zip(debt_conditions, debt_choices):
+            score = np.where(condition, score + points, score)
+        
+        # 4. 公司规模加分（5分）
+        size_bonus = np.where((market_cap >= 5e9) & (market_cap <= 100e9), 5, 0)
+        score += size_bonus
+        
+        # 分数约束：0-100分
+        score = np.clip(score, 0, 100)
+        
+        return float(score) if score.size == 1 else score
     
     except Exception as e:
         return 0
 
 def score_buf_lyn(df):
-    result_df = df.copy()
-    result_df['lynch_score'] = result_df.apply(lynch_score, axis=1)
-    result_df['buffett_score'] = result_df.apply(buffett_score, axis=1)
-    result_df['integrated_score'] = (
-        result_df['buffett_score'] * 0.6 + 
-        result_df['lynch_score'] * 0.4
-    )
+    """
+    综合评分函数 - 向量化版本
+    """
+    try:
+        result_df = df.copy()
+        
+        # 向量化计算两个评分
+        result_df['lynch_score'] = lynch_score(result_df)
+        result_df['buffett_score'] = buffett_score(result_df)
+        
+        # 计算综合得分
+        result_df['integrated_score'] = (
+            result_df['buffett_score'] * 0.6 + 
+            result_df['lynch_score'] * 0.4
+        )
+        
+        # 筛选合格股票并排序
+        qualified_stocks = result_df[result_df['integrated_score'] > 60]
+        qualified_stocks = qualified_stocks.sort_values(by='integrated_score', ascending=False)
+        
+        return qualified_stocks
     
-    qualified_stocks = result_df[result_df['integrated_score'] > 60]
-    qualified_stocks = qualified_stocks.sort_values(by='integrated_score', ascending=False)
+    except Exception as e:
+        print(f"评分计算错误: {e}")
+        return pd.DataFrame()
     
-    return qualified_stocks
-
 # 获取历史行情数据
 @st.cache_data
 def get_stock_history(stock_code, start_date, end_date):
